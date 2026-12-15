@@ -174,6 +174,57 @@ def taper(surface, color, a, b, w1, w2):
     pygame.draw.circle(surface, color, ipt(b), int(w2 / 2))
 
 
+LIGHT = (-0.6, -0.8)  # แสงมาจากซ้ายบน
+
+
+def shade(color, f):
+    return tuple(min(255, max(0, int(c * f))) for c in color)
+
+
+def taper3d(surface, color, a, b, w1, w2):
+    """แขน/ขาทรงกระบอก มีเงาและไฮไลต์ ให้ดูเป็น 3 มิติ"""
+    taper(surface, shade(color, 0.70), a, b, w1, w2)
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    length = math.hypot(dx, dy)
+    if length < 1e-3:
+        return
+    nx, ny = -dy / length, dx / length
+    if nx * LIGHT[0] + ny * LIGHT[1] < 0:
+        nx, ny = -nx, -ny
+    for scale, off, k in ((0.74, 0.12, 1.0), (0.30, 0.26, 1.22)):
+        a2 = (a[0] + nx * w1 * off, a[1] + ny * w1 * off)
+        b2 = (b[0] + nx * w2 * off, b[1] + ny * w2 * off)
+        taper(surface, shade(color, k), a2, b2,
+              max(2, w1 * scale), max(2, w2 * scale))
+
+
+def shaded_ball(surface, color, c, r):
+    """ทรงกลมมีเงา ใช้กับหัว ข้อต่อ ฝ่ามือ"""
+    r = max(2, int(r))
+    pygame.draw.circle(surface, shade(color, 0.70), ipt(c), r)
+    pygame.draw.circle(surface, color,
+                       ipt((c[0] - r * 0.14, c[1] - r * 0.14)), max(1, int(r * 0.86)))
+    pygame.draw.circle(surface, shade(color, 1.22),
+                       ipt((c[0] - r * 0.30, c[1] - r * 0.32)), max(2, int(r * 0.38)))
+
+
+def shaded_polygon(surface, color, pts):
+    """ลำตัวมีมิติ: ชั้นเงา ชั้นสีหลัก และชั้นไฮไลต์"""
+    cx = sum(q[0] for q in pts) / len(pts)
+    cy = sum(q[1] for q in pts) / len(pts)
+    pygame.draw.polygon(surface, shade(color, 0.70), [ipt(q) for q in pts])
+    for f, k, dx, dy in ((0.88, 1.0, -3, -2), (0.58, 1.16, -6, -4)):
+        poly = [(cx + (q[0] - cx) * f + dx, cy + (q[1] - cy) * f + dy)
+                for q in pts]
+        pygame.draw.polygon(surface, shade(color, k), [ipt(q) for q in poly])
+
+
+def floor_shadow(surface, cx, y, w):
+    sh = pygame.Surface((int(w), max(4, int(w * 0.22))), pygame.SRCALPHA)
+    pygame.draw.ellipse(sh, (0, 0, 0, 55), sh.get_rect())
+    surface.blit(sh, (int(cx - w / 2), int(y)))
+
+
 def draw_hand(surface, wrist, elbow, pinky, index, thumb):
     """มือ 5 นิ้ว จากจุดมือของ MediaPipe Pose"""
     d = unit((wrist[0] - elbow[0], wrist[1] - elbow[1]))
@@ -201,7 +252,7 @@ def draw_hand(surface, wrist, elbow, pinky, index, thumb):
         limb(surface, SKIN, base, knuckle, w)
         limb(surface, SKIN, knuckle, tip, w - 1)
         pygame.draw.circle(surface, (235, 185, 155), ipt(tip), max(2, (w - 1) // 2), 1)
-    pygame.draw.circle(surface, SKIN, ipt(palm), 11)
+    shaded_ball(surface, SKIN, palm, 11)
 
 
 def draw_avatar(surface, p, shirt, face=None):
@@ -216,10 +267,13 @@ def draw_avatar(surface, p, shirt, face=None):
     u = unit((hip_c[0] - sh_c[0], hip_c[1] - sh_c[1]))  # ทิศลงตามลำตัว
 
     # ---------- ขา (กางเกงขายาว เรียวลง) ----------
-    taper(surface, PANTS, hip_a, p[L_KN], 36, 25)
-    taper(surface, PANTS, p[L_KN], p[L_AN], 24, 17)
-    taper(surface, PANTS, hip_b, p[R_KN], 36, 25)
-    taper(surface, PANTS, p[R_KN], p[R_AN], 24, 17)
+    floor_shadow(surface, hip_c[0],
+                 max(p[L_AN][1], p[R_AN][1]) + 4,
+                 abs(p[L_AN][0] - p[R_AN][0]) + 150)
+    taper3d(surface, PANTS, hip_a, p[L_KN], 36, 25)
+    taper3d(surface, PANTS, p[L_KN], p[L_AN], 24, 17)
+    taper3d(surface, PANTS, hip_b, p[R_KN], 36, 25)
+    taper3d(surface, PANTS, p[R_KN], p[R_AN], 24, 17)
 
     # ---------- รองเท้า ----------
     for ank in (L_AN, R_AN):
@@ -236,7 +290,7 @@ def draw_avatar(surface, p, shirt, face=None):
         (hip_a[0] + u[0] * 30 + (hip_a[0] - hip_c[0]) * 0.3,
          hip_a[1] + u[1] * 30),
     ]
-    pygame.draw.polygon(surface, PANTS, [ipt(q) for q in pel])
+    shaded_polygon(surface, PANTS, pel)
 
     # ---------- ลำตัว (ไหล่กว้าง เอวคอด สะโพกผาย) ----------
     wa = lerp(sh_a, hip_a, 0.62)
@@ -249,9 +303,9 @@ def draw_avatar(surface, p, shirt, face=None):
     sa = (sh_a[0] + (sh_a[0] - sh_c[0]) * 0.06, sh_a[1])
     sb = (sh_b[0] + (sh_b[0] - sh_c[0]) * 0.06, sh_b[1])
     torso = [sa, sb, wb, hb, ha, wa]
-    pygame.draw.polygon(surface, shirt, [ipt(q) for q in torso])
-    pygame.draw.circle(surface, shirt, ipt(sa), 13)  # หัวไหล่
-    pygame.draw.circle(surface, shirt, ipt(sb), 13)
+    shaded_polygon(surface, shirt, torso)
+    shaded_ball(surface, shirt, sa, 13)  # หัวไหล่
+    shaded_ball(surface, shirt, sb, 13)
     # ขอบชายเสื้อ + เข็มขัด
     pygame.draw.line(surface, SHIRT_DARK, ipt(ha), ipt(hb), 4)
     pygame.draw.line(surface, (35, 32, 38),
@@ -266,9 +320,9 @@ def draw_avatar(surface, p, shirt, face=None):
         el_p = p[el]
         wr_p = p[wr]
         sleeve_end = lerp(p[sh], el_p, 0.85)
-        taper(surface, SKIN, el_p, wr_p, 17, 12)          # แขนท่อนล่าง
-        taper(surface, shirt, p[sh], sleeve_end, 24, 20)  # แขนเสื้อ
-        pygame.draw.circle(surface, SKIN, ipt(el_p), 9)
+        taper3d(surface, SKIN, el_p, wr_p, 17, 12)          # แขนท่อนล่าง
+        taper3d(surface, shirt, p[sh], sleeve_end, 24, 20)  # แขนเสื้อ
+        shaded_ball(surface, SKIN, el_p, 9)
         draw_hand(surface, wr_p, el_p, p[tips[0]], p[tips[1]], p[tips[2]])
 
     # ---------- คอ + คอเสื้อ ----------
@@ -276,19 +330,19 @@ def draw_avatar(surface, p, shirt, face=None):
     hx, hy = p[NOSE]
     if dist((hx, hy), sh_c) > head_r * 2.4:
         hx, hy = sh_c[0], sh_c[1] - head_r * 1.7
-    taper(surface, SKIN, sh_c, (hx, hy + head_r * 0.6), 20, 17)
+    taper3d(surface, SKIN, sh_c, (hx, hy + head_r * 0.6), 20, 17)
     collar = [lerp(sh_a, sh_b, 0.36), lerp(sh_a, sh_b, 0.64),
               (sh_c[0] + u[0] * 24, sh_c[1] + u[1] * 24)]
     pygame.draw.polygon(surface, SKIN, [ipt(q) for q in collar])
 
     # ---------- หัว ----------
-    pygame.draw.circle(surface, HAIR, (int(hx), int(hy - 4)), head_r + 4)
+    shaded_ball(surface, HAIR, (hx, hy - 4), head_r + 4)
     if face is not None:
         # ใส่หน้าจริงจากกล้องแทนหน้าการ์ตูน
         surface.blit(face, (int(hx - head_r), int(hy - head_r)))
         pygame.draw.circle(surface, SKIN, (int(hx), int(hy)), head_r, 3)
     else:
-        pygame.draw.circle(surface, SKIN, (int(hx), int(hy)), head_r)
+        shaded_ball(surface, SKIN, (hx, hy), head_r)
     # ผมหน้าม้า
     pygame.draw.arc(
         surface, HAIR,
@@ -473,25 +527,52 @@ def build_target(spec, cx, cy, sc):
 
 
 def draw_target(surface, spec, cx, cy, sc=0.5):
+    """ภาพท่าเป้าหมาย: หุ่นคน 3 มิติ (ใส่เงา ไฮไลต์ และเงาพื้น)"""
     t = build_target(spec, cx, cy, sc)
-    bones = [
-        ("shl", "ell", 12), ("ell", "wrl", 10),
-        ("shr", "elr", 12), ("elr", "wrr", 10),
-        ("hpl", "knl", 16), ("knl", "anl", 13),
-        ("hpr", "knr", 16), ("knr", "anr", 13),
-        ("shl", "shr", 14), ("hpl", "hpr", 14),
-        ("shl", "hpl", 14), ("shr", "hpr", 14),
-    ]
-    for pass_color, extra in ((GOLD_DARK, 5), (GOLD, 0)):
-        for a, b, w in bones:
-            limb(surface, pass_color, t[a], t[b], w + extra)
-        pygame.draw.circle(surface, pass_color, ipt(t["head"]),
-                           int(t["head_r"]) + extra // 2)
-    # แต่งหน้าง่ายๆ ให้เป็นภาพประกอบ
+    k = sc * 1.1  # ตัวคูณความหนา
+    shirt = (110, 150, 225)
+    pants = (70, 75, 105)
+
+    floor_shadow(surface, cx, max(t["anl"][1], t["anr"][1]) + 2,
+                 abs(t["anl"][0] - t["anr"][0]) + 90 * sc * 2)
+
+    # ขา + รองเท้า
+    taper3d(surface, pants, t["hpl"], t["knl"], 36 * k, 25 * k)
+    taper3d(surface, pants, t["knl"], t["anl"], 24 * k, 17 * k)
+    taper3d(surface, pants, t["hpr"], t["knr"], 36 * k, 25 * k)
+    taper3d(surface, pants, t["knr"], t["anr"], 24 * k, 17 * k)
+    for key in ("anl", "anr"):
+        shaded_ball(surface, (60, 52, 56), t[key], 9 * k)
+
+    # สะโพก + ลำตัว
+    pel = [t["shl"], t["shr"], (t["hpr"][0] + 4 * k, t["hpr"][1] + 22 * k),
+           (t["hpl"][0] - 4 * k, t["hpl"][1] + 22 * k)]
+    shaded_polygon(surface, pants, pel)
+    torso = [(t["shl"][0] - 3 * k, t["shl"][1]), (t["shr"][0] + 3 * k, t["shr"][1]),
+             (t["hpr"][0] + 4 * k, t["hpr"][1]), (t["hpl"][0] - 4 * k, t["hpl"][1])]
+    shaded_polygon(surface, shirt, torso)
+    shaded_ball(surface, shirt, t["shl"], 13 * k)
+    shaded_ball(surface, shirt, t["shr"], 13 * k)
+
+    # แขน + มือ
+    for sh, el, wr in (("shl", "ell", "wrl"), ("shr", "elr", "wrr")):
+        taper3d(surface, SKIN, t[el], t[wr], 17 * k, 12 * k)
+        taper3d(surface, shirt, t[sh], lerp(t[sh], t[el], 0.85), 24 * k, 20 * k)
+        shaded_ball(surface, SKIN, t[el], 9 * k)
+        shaded_ball(surface, SKIN, t[wr], 10 * k)
+
+    # คอ + หัว + ผม + หน้า
+    neck = mid(t["shl"], t["shr"])
     hx, hy = t["head"]
-    pygame.draw.circle(surface, DARK, (int(hx - 5), int(hy - 1)), 2)
-    pygame.draw.circle(surface, DARK, (int(hx + 5), int(hy - 1)), 2)
-    pygame.draw.arc(surface, DARK, (hx - 6, hy, 12, 8),
+    taper3d(surface, SKIN, neck, (hx, hy + 8 * k), 20 * k, 17 * k)
+    hr = t["head_r"] * 1.25
+    shaded_ball(surface, HAIR, (hx, hy - 2), hr + 2)
+    shaded_ball(surface, SKIN, (hx, hy + 1), hr)
+    pygame.draw.arc(surface, HAIR, (hx - hr, hy - hr, hr * 2, hr * 2),
+                    math.radians(20), math.radians(160), 5)
+    pygame.draw.circle(surface, DARK, (int(hx - hr * 0.38), int(hy)), 2)
+    pygame.draw.circle(surface, DARK, (int(hx + hr * 0.38), int(hy)), 2)
+    pygame.draw.arc(surface, DARK, (hx - 5, hy + 3, 10, 7),
                     math.radians(200), math.radians(340), 2)
 
 
